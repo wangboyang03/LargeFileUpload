@@ -275,28 +275,31 @@ export class FileUploadUtil {
    * @param filePath 文件路径
    * @returns 文件哈希值
    */
-  private async createFileHash(filePath: string) {
+  private async createFileHash(filePath: string): Promise<string> {
     try {
-      const md = cryptoFramework.createMd('MD5')
-      const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
-      const fileSize = fileIo.statSync(filePath).size
-      let offset: number = 0
-      while (offset < fileSize) {
-        const size = Math.min(Constants.DEFAULT_CHUNK_SIZE, fileSize - offset)
-        const buffer = new ArrayBuffer(size)
-        const len = fileIo.readSync(file.fd, buffer, {
-          offset: offset,
-          length: size
-        })
-        if (len > 0) {
-          const uint8Array = new Uint8Array(buffer.slice(0, len))
-          const blob: cryptoFramework.DataBlob = { data: uint8Array }
+      const md: cryptoFramework.Md = cryptoFramework.createMd('MD5')
+      const file: fileIo.File = await fileIo.open(filePath, fileIo.OpenMode.READ_ONLY)
+      try {
+        const fileSize: number = (await fileIo.stat(file.fd)).size
+        let offset: number = 0
+        while (offset < fileSize) {
+          const size: number = Math.min(Constants.DEFAULT_CHUNK_SIZE, fileSize - offset)
+          const chunk: ArrayBuffer = new ArrayBuffer(size)
+          const len: number = await fileIo.read(file.fd, chunk, {
+            offset: offset,
+            length: size
+          })
+          if (len === 0) {
+            throw new Error('计算文件哈希时提前到达文件末尾')
+          }
+          const blob: cryptoFramework.DataBlob = { data: new Uint8Array(chunk, 0, len) }
           await md.update(blob)
+          offset += len
         }
-        offset += size
+      } finally {
+        await fileIo.close(file)
       }
-      fileIo.closeSync(file)
-      const mdOutput = await md.digest()
+      const mdOutput: cryptoFramework.DataBlob = await md.digest()
       return buffer.from(mdOutput.data).toString('hex')
     } catch (error) {
       Logger.error(error)
